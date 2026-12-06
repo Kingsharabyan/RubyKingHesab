@@ -1,0 +1,63 @@
+workflows:
+  rubykinghesab-android:
+    name: RubyKingHesab APK
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      java: 17
+    scripts:
+      - name: Build and verify Android APK
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          scratch="$(mktemp -d "${TMPDIR:-/tmp}/rubyking.XXXXXX")"
+          trap 'rm -rf "$scratch"' EXIT
+
+          project="$CM_BUILD_DIR"
+          if [[ ! -f "$project/app/build.gradle.kts" ]]; then
+            archive="$CM_BUILD_DIR/RubyKingHesab-source.zip"
+            if [[ ! -f "$archive" ]]; then
+              printf '%s\n' 'RubyKingHesab-source.zip is missing from the repository root.' >&2
+              exit 1
+            fi
+            python3 -I -m zipfile -e "$archive" "$scratch/source"
+            project="$scratch/source/RubyKingHesab"
+          fi
+          test -f "$project/settings.gradle.kts"
+          test -f "$project/app/build.gradle.kts"
+
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          apksigner="$sdk/build-tools/35.0.0/apksigner"
+          if [[ ! -f "$sdk/platforms/android-35/android.jar" || ! -x "$apksigner" ]]; then
+            manager="$(command -v sdkmanager || true)"
+            if [[ -z "$manager" ]]; then
+              for path in "$sdk"/cmdline-tools/latest/bin/sdkmanager "$sdk"/cmdline-tools/*/bin/sdkmanager "$sdk"/tools/bin/sdkmanager; do
+                if [[ -x "$path" ]]; then manager="$path"; break; fi
+              done
+            fi
+            if [[ -z "$manager" ]]; then
+              printf 'Android SDK 35 is missing and sdkmanager was not found under %s.\n' "$sdk" >&2
+              exit 1
+            fi
+            (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --install 'platforms;android-35' 'build-tools;35.0.0')
+          fi
+          printf 'sdk.dir=%s\n' "$sdk" > "$project/local.properties"
+
+          gradle_file=gradle-8.9-bin.zip
+          gradle_url="https://services.gradle.org/distributions/$gradle_file"
+          curl --fail --silent --show-error --location --retry 2 -o "$scratch/$gradle_file" "$gradle_url"
+          checksum="$(curl --fail --silent --show-error --location --retry 2 "$gradle_url.sha256")"
+          [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
+          (cd "$scratch" && printf '%s  %s\n' "$checksum" "$gradle_file" | shasum -a 256 -c -)
+          unzip -q "$scratch/$gradle_file" -d "$scratch"
+
+          cd "$project"
+          "$scratch/gradle-8.9/bin/gradle" --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$apksigner" verify "$apk"
+          mkdir -p "$CM_BUILD_DIR/apk-output"
+          cp "$apk" "$CM_BUILD_DIR/apk-output/RubyKingHesab-debug.apk"
+    artifacts:
+      - apk-output/RubyKingHesab-debug.apk
