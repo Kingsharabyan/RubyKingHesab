@@ -92,12 +92,27 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk apk-output/RubyKingHesab-debug.apk
 
       - name: ذخیرهٔ فایل نصب برای دانلود
+        id: apk
         uses: actions/upload-artifact@v4
         with:
           name: RubyKingHesab-APK
           path: ${{ steps.project.outputs.path }}/apk-output/RubyKingHesab-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: انتشار شناسهٔ خروجی
+        if: success()
+        shell: bash
+        env:
+          APK_URL: ${{ steps.apk.outputs.artifact-url }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          git checkout --orphan apk-info-2 >/dev/null 2>&1 || git checkout apk-info-2
+          git rm -rf --cached . >/dev/null 2>&1 || true
+          printf 'run=%s\nsize=%s\nurl=%s\ncreated=%s\n' "$GITHUB_RUN_ID" "$(stat -c %s "${{ steps.project.outputs.path }}/apk-output/RubyKingHesab-debug.apk")" "$APK_URL" "$(date -u +%FT%TZ)" > apk-info.txt
+          git add -f apk-info.txt
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -m "apk info $GITHUB_SHA" || true
+          git push -f origin HEAD:apk-info
 
       - name: انتشار گزارش خطا برای بررسی
         if: failure()
