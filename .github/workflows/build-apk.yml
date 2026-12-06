@@ -56,8 +56,27 @@ jobs:
       - name: آماده‌سازی Android SDK 35
         shell: bash
         run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          printf 'ANDROID_HOME=%s\n' "$sdk" >> "$GITHUB_ENV"
+          if [[ -f "$sdk/platforms/android-35/android.jar" && -x "$sdk/build-tools/35.0.0/apksigner" ]]; then
+            printf '%s\n' 'Android SDK 35 and Build Tools 35.0.0 are already installed.'
+            exit 0
+          fi
+          manager="$(command -v sdkmanager || true)"
+          if [[ -z "$manager" ]]; then
+            for candidate in "$sdk"/cmdline-tools/latest/bin/sdkmanager "$sdk"/cmdline-tools/*/bin/sdkmanager "$sdk"/tools/bin/sdkmanager; do
+              if [[ -x "$candidate" ]]; then
+                manager="$candidate"
+                break
+              fi
+            done
+          fi
+          if [[ -z "$manager" ]]; then
+            printf '::error::Android SDK 35 is not installed and sdkmanager was not found in PATH or under %s.\n' "$sdk"
+            exit 1
+          fi
           set +o pipefail
-          yes | sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
+          yes | "$manager" --sdk_root="$sdk" --install 'platforms;android-35' 'build-tools;35.0.0'
 
       - name: اجرای آزمون‌های مالی و ساخت APK آزمایشی
         working-directory: ${{ steps.project.outputs.path }}
@@ -78,4 +97,3 @@ jobs:
           path: ${{ steps.project.outputs.path }}/apk-output/RubyKingHesab-debug.apk
           if-no-files-found: error
           retention-days: 14
-
