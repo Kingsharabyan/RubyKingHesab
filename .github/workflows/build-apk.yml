@@ -1,0 +1,81 @@
+name: ساخت APK RubyKingHesab
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-apk.yml'
+      - 'RubyKingHesab-source.zip'
+      - 'app/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: دریافت پروژه
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: تعیین پوشهٔ پروژه
+        id: project
+        shell: bash
+        run: |
+          if [[ -f settings.gradle.kts && -f app/build.gradle.kts ]]; then
+            project="$GITHUB_WORKSPACE"
+          elif [[ -f RubyKingHesab-source.zip ]]; then
+            extracted="$(mktemp -d "$RUNNER_TEMP/rubyking-source.XXXXXX")"
+            python3 -I -m zipfile -e "$GITHUB_WORKSPACE/RubyKingHesab-source.zip" "$extracted"
+            project="$extracted/RubyKingHesab"
+          else
+            printf '%s\n' 'RubyKingHesab-source.zip is missing from the repository root.' >&2
+            exit 1
+          fi
+          test -f "$project/settings.gradle.kts"
+          test -f "$project/app/build.gradle.kts"
+          printf 'path=%s\n' "$project" >> "$GITHUB_OUTPUT"
+
+      - name: آماده‌سازی Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: آماده‌سازی Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: آماده‌سازی Android SDK 35
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: اجرای آزمون‌های مالی و ساخت APK آزمایشی
+        working-directory: ${{ steps.project.outputs.path }}
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
+
+      - name: بررسی امضای APK
+        working-directory: ${{ steps.project.outputs.path }}
+        shell: bash
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+          mkdir -p apk-output
+          cp app/build/outputs/apk/debug/app-debug.apk apk-output/RubyKingHesab-debug.apk
+
+      - name: ذخیرهٔ فایل نصب برای دانلود
+        uses: actions/upload-artifact@v4
+        with:
+          name: RubyKingHesab-APK
+          path: ${{ steps.project.outputs.path }}/apk-output/RubyKingHesab-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
